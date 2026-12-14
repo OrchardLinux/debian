@@ -1,0 +1,136 @@
+# Debian
+
+Debian 13 with Orchard's kernel. Not an official Debian release.
+
+This is Debian 13 "trixie" for Apple devices, built on
+[Orchard](https://github.com/OrchardLinux/orchard). It is Debian's own packages from
+Debian's own mirrors, built with mmdebstrap (merged `/usr`, systemd), not a fork. This
+is its Base edition: a headless system, with only what Orchard needs added. It is also
+an example: a whole Orchard distribution in one small repository, there to be read and
+copied.
+
+## What Orchard adds to plain Debian
+
+- **The kernel, as a Debian package.** The root has no kernel, initramfs or firmware.
+  The installer installs Orchard's `linux-orchard-PLATFORM` `.deb` with `dpkg -i`
+  (release.toml `base = "dpkg"`). Its postinst runs orchard's `boot-entries`, which
+  writes the boot entry. The package has no Depends, so the audit checks that the root
+  has every command that script calls.
+- **Orchard's apt repository.** `/etc/apt/sources.list.d/orchard.sources` lists it,
+  signed by `keys/orchardlinux-packages.gpg` (OrchardLinux/packages `keys/`, fingerprint
+  `D0B2F26BF9B185A82440FF51EA8237D68F89C064`). `apt upgrade` then keeps the kernel
+  updated like any other package.
+- **USB serial and USB network on every boot.** There is a login on the USB serial
+  console (`serial-getty@ttyGS0`). Debian's OpenSSH is set to keys only, and makes its
+  host keys on first boot. systemd-networkd brings up `usb0` at 172.16.42.1 and hands
+  out .2 by DHCP.
+- **Three small services** (`overlay/`):
+  - a hardware check (`orchard-platform`);
+  - clearing the boot splash and starting the tty1 console (`orchard-splash`);
+  - `orchard-ready`, which writes `/run/orchard-ready` once SSH, the USB network and
+    the serial console are up. The installer waits for that file.
+
+The one user is `tablet`, in the `sudo` group, and the installer sets its password.
+Root is locked. The system installs to `/debian` by default, beside other systems.
+Everything else (the kernel, device trees, boot chain, install tools and board data)
+comes from the Orchard build the user chooses, not from this repository. It runs on
+64-bit devices only so far.
+
+## Build it
+
+Put orchard's launcher on your PATH once (see its
+[README](https://github.com/OrchardLinux/orchard#develop)), then, in this checkout:
+
+```sh
+orchard build        # the base if it changed, then a release in out/releases/dev-DATE-TIME, audited
+orchard install      # install the last build
+orchard python -m unittest discover -s tests
+```
+
+The base needs a native ARM64 Podman environment that can run a privileged container
+(macOS: `podman machine` on Apple silicon). `orchard build --explain` prints what a build
+ran. A build checks the release, but that is not a test on hardware.
+
+## How it is made
+
+| Path | What it is |
+| --- | --- |
+| `orchard.toml` | makes this checkout an Orchard distribution: its name (`debian`, the distro its releases record), its build entry, and the parts of orchard it takes (none) |
+| `tools/build.py` | the entry `orchard build` runs: the base when its files changed, then the release and its audit |
+| `base/` | `Containerfile` (the digest-pinned Debian image) and `install-base` (the mmdebstrap recipe run in it) |
+| `build_base.py` | builds the base: in a privileged Podman container locally, natively as root in CI |
+| `overlay/` | the files added to Debian: systemd units, sshd's keys-only settings, the USB network, the helpers |
+| `keys/` | the public key of Orchard's apt repository |
+| `build.py` | assembles the release: the root, its block image, `release.toml` and the index |
+| `audit.py` | checks the release it built |
+| `snapshot.py` | finds the orchard snapshot and runs its producers as commands |
+| `ci/dependencies` | the orchard that CI uses (its producers) |
+| `tests/` | the tests, run against orchard `main` |
+
+The build imports none of orchard's Python. It runs orchard's producers as commands
+from an orchard snapshot (orchard's
+[distribution contract](https://github.com/OrchardLinux/orchard/blob/main/docs/distribution-contract.md)).
+`orchard build` passes its own snapshot; this is what `tools/build.py` runs with it:
+
+```sh
+python3 build_base.py --output out/base/base.tar.gz
+python3 build.py --base out/base/base.tar.gz --base-receipt out/base/base.tar.gz.json \
+  --orchard "$ORCHARD" --version VERSION --output out/releases/VERSION
+python3 audit.py out/releases/VERSION --orchard "$ORCHARD"
+```
+
+1. **Base.** `build_base.py` runs `base/install-base` in the pinned Debian image. That
+   script installs mmdebstrap and builds trixie for arm64 from Debian's signed mirrors
+   into `/debroot`. The result has no kernel, no SSH host keys and an empty machine ID,
+   and it has the user `tablet`. mmdebstrap mounts only a fresh `/proc` in that root,
+   never a bind of the outside one. Package versions are recorded in
+   `/etc/debian-packages.lock`. The base is kept in `out/components/` and rebuilt only
+   when its files change.
+2. **Release.** `build.py` puts the base, `overlay/` and Orchard's apt source and key
+   into one root archive. It makes that archive the block image the installer writes
+   (`orchard.image.root_image`), then writes `release.toml` and the `index.toml` that
+   pins it. `release.toml` holds the root, `base = "dpkg"`, `default_root = "/debian"`
+   and the account, and no logo.
+3. **Audit.** `audit.py` reads the root without extracting it on the host. It checks
+   what every boot and the install need: systemd, the USB serial console, SSH, the USB
+   network, Orchard's apt source and key, the one user in `sudo`, no kernel and no
+   private state.
+
+armhf (32-bit) is a next step. Debian's packages need their scripts run, so it needs
+an ARMv7-capable builder or emulation.
+
+## Start your own distribution
+
+Click **Use this template** on GitHub, or copy this repository. Give `orchard.toml` a
+new `name`, then change `base/install-base` and `overlay/`. Keep what every Orchard
+system needs, which the audit checks:
+- the kernel package's way in (here `dpkg` and the commands of `boot-entries`);
+- Orchard's package repository and its key;
+- a login on the USB serial console, SSH, and the USB network;
+- the ready file the installer waits for.
+
+Orchard's [distribution contract](https://github.com/OrchardLinux/orchard/blob/main/docs/distribution-contract.md)
+says what a release must contain. The other standard distributions are
+[Minimal Alpine](https://github.com/OrchardLinux/alpine) and
+[Omarchy A](https://github.com/OrchardLinux/omarchy-a).
+
+## Releases
+
+`.github/workflows/tests.yml` runs the tests on pull requests and `main`.
+`.github/workflows/release.yml` builds a release for every tag `vX.Y.Z` and for manual
+dispatches:
+- the base is built natively on Linux ARM64 (`skopeo`/`umoci` and a chroot, the same
+  recipe as locally);
+- then the release is built, audited and published with `orchard.image.publish`;
+- every asset is attested, and the attestation bundle `debian-build.sigstore.jsonl`
+  is kept beside the assets;
+- a tag makes a **draft** release titled "Debian X.Y.Z".
+
+Publishing needs an orchard whose `orchard.image.publish` takes `--repository` and
+`--distro debian`.
+
+## License
+
+See [LICENSE](LICENSE) and [NOTICE](NOTICE). Debian is a registered trademark of
+Software in the Public Interest, Inc.; this is not an official Debian release, and no
+endorsement is implied.
