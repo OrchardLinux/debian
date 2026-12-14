@@ -1,4 +1,5 @@
-# Debian: a release of its root for every tag vX.Y.Z. tests.yml tests every pull request.
+# Debian: a release of its two roots (arm64, and armhf for apple-armv7) for every tag vX.Y.Z.
+# tests.yml tests every pull request.
 # Publication needs an orchard whose orchard.image.publish takes --repository and --distro debian.
 name: Release
 on:
@@ -11,7 +12,7 @@ on:
         required: true
         default: dev
       reuse_base_run_id:
-        description: Exact prior run supplying the unchanged Debian base
+        description: Exact prior run supplying the unchanged Debian bases (arm64 and armhf)
         required: false
 permissions:
   contents: read
@@ -59,10 +60,17 @@ jobs:
           ORCHARD_REF: main
       - run: .venv/bin/python -m unittest discover -s tests -v
   base:
-    # Debian 13 arm64: mmdebstrap in the pinned Debian image, natively as root in a chroot.
+    # One base per root, Debian 13 arm64 and armhf: mmdebstrap in the pinned (arm64) Debian image,
+    # natively as root in a chroot. armhf's maintainer scripts run on the CPU's AArch32, or under
+    # qemu-arm on runners without it (base/install-base registers it).
     needs: [test, orchard]
+    strategy:
+      matrix:
+        arch: [aarch64, armv7]
     env:
       HARDWARE_TAG: ${{ needs.orchard.outputs.tag }}
+      ARCH: ${{ matrix.arch }}
+      SUFFIX: ${{ matrix.arch == 'armv7' && '-armv7' || '' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
@@ -70,7 +78,7 @@ jobs:
         if: inputs.reuse_base_run_id != ''
         uses: actions/download-artifact@v4
         with:
-          name: debian-base
+          name: ${{ matrix.arch == 'armv7' && 'debian-base-armv7' || 'debian-base' }}
           path: out
           run-id: ${{ inputs.reuse_base_run_id }}
           github-token: ${{ github.token }}
@@ -89,13 +97,13 @@ jobs:
       - name: Build the pinned base without a container daemon
         if: inputs.reuse_base_run_id == ''
         run: |
-          mkdir -p out/base
-          sudo "$PWD/.venv/bin/python" build_base.py --native --arch aarch64 --output out/base/base.tar.gz
-          tar -C out -czf out/debian-base.tar.gz base
+          mkdir -p "out/base$SUFFIX"
+          sudo "$PWD/.venv/bin/python" build_base.py --native --arch "$ARCH" --output "out/base$SUFFIX/base.tar.gz"
+          tar -C out -czf "out/debian-base$SUFFIX.tar.gz" "base$SUFFIX"
       - uses: actions/upload-artifact@v4
         with:
-          name: debian-base
-          path: out/debian-base.tar.gz
+          name: ${{ matrix.arch == 'armv7' && 'debian-base-armv7' || 'debian-base' }}
+          path: out/debian-base${{ matrix.arch == 'armv7' && '-armv7' || '' }}.tar.gz
           compression-level: 0
           if-no-files-found: error
           retention-days: 2
@@ -122,8 +130,9 @@ jobs:
           python-version: '3.14'
       - uses: actions/download-artifact@v4
         with:
-          name: debian-base
+          pattern: debian-base*
           path: out/downloads
+          merge-multiple: true
       - run: bash ci/dependencies
       # The boot artwork (boot/build-artwork.py) renders Debian's swirl with rsvg-convert.
       - run: sudo apt-get update && sudo apt-get install -y librsvg2-bin
@@ -143,10 +152,23 @@ jobs:
             --artwork out/artwork --orchard .orchard --version "$VERSION" --output out/release
           python audit.py out/release --orchard .orchard
           python -m orchard.manifests --verify-local out/release/index.toml
-          # Its URLs name this repository's releases.
+          # The 32-bit root (apple-armv7), its own release beside it: Debian's armhf, no logo.
+          tar -xzf out/downloads/debian-base-armv7.tar.gz -C out
+          python build.py --arch armv7 --base out/base-armv7/base.tar.gz \
+            --base-receipt out/base-armv7/base.tar.gz.json --artwork out/artwork --orchard .orchard \
+            --version "$VERSION" --output out/release-armv7
+          python audit.py out/release-armv7 --orchard .orchard
+          python -m orchard.manifests --verify-local out/release-armv7/index.toml
+          # One release, both roots: its index pins each root's manifest, the board picks by
+          # architecture. Its URLs name this repository's releases.
           python -m orchard.image.publish --distro debian --repository "$GITHUB_REPOSITORY" --tag "$TAG" \
-            --release-dir out/release --output out/publication
+            --release-dir out/release --release-dir out/release-armv7 --output out/publication
           cp out/release/rootfs.json out/release/build-receipt.json out/release/audit.json out/base/* out/publication/
+          cp out/release-armv7/rootfs.json out/publication/rootfs-armv7.json
+          cp out/release-armv7/build-receipt.json out/publication/build-receipt-armv7.json
+          cp out/release-armv7/audit.json out/publication/audit-armv7.json
+          cp out/base-armv7/base.tar.gz out/publication/base-armv7.tar.gz
+          cp out/base-armv7/base.tar.gz.json out/publication/base-armv7.tar.gz.json
           git archive --format=tar.gz -o out/publication/debian-source.tar.gz HEAD
           (cd out/publication && sha256sum ./* > ../SHA256SUMS && mv ../SHA256SUMS .)
       - name: Attest public build

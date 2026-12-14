@@ -14,7 +14,7 @@ HARDWARE = None  # the orchard snapshot; main() sets it, else orchard_root() fin
 # The release is only its root: orchard's parts come from the orchard build the user chooses.
 ORCHARDS = {'platforms', 'install_tools', 'pongo', 'm1n1', 'cascadia', 'board_data'}
 # Per root architecture: its ELF class and machine.
-ARCHITECTURES = {'aarch64': {'class': 2, 'machine': 183}}
+ARCHITECTURES = {'aarch64': {'class': 2, 'machine': 183}, 'armv7': {'class': 1, 'machine': 40}}
 
 
 def check_elf_arch(data, arch):
@@ -36,7 +36,8 @@ def audit(directory):
 # architecture) and its key, as the Debian contract writes them.
 DEBIAN_SOURCES = ('Types: deb\nURIs: https://github.com/OrchardLinux/packages/releases/download/debian-{arch}/\n'
                   'Suites: ./\nSigned-By: /usr/share/keyrings/orchardlinux-packages.gpg\n')
-DEBIAN_ARCHITECTURES = {'aarch64': {'debian': 'arm64', 'loader': 'usr/lib/ld-linux-aarch64.so.1'}}
+DEBIAN_ARCHITECTURES = {'aarch64': {'debian': 'arm64', 'loader': 'usr/lib/ld-linux-aarch64.so.1'},
+                        'armv7': {'debian': 'armhf', 'loader': 'usr/lib/ld-linux-armhf.so.3'}}
 WANTS = 'etc/systemd/system/'
 # m1n1's custom logo (release.toml's logo): RGBA on black, 256x256 then 128x128.
 LOGO_MAGIC, LOGO_BYTES = b'm1n1_logo_256128', 16 + (256 * 256 + 128 * 128) * 4
@@ -56,12 +57,18 @@ def audit_debian(directory, manifest):
     assert manifest['install']['base'] == 'dpkg' and manifest['install']['ready'] == '/run/orchard-ready'
     assert manifest['install']['account'] == {'user': 'tablet', 'password': True, 'pin': False,
                                               'passwordless_sudo': False}
-    for row in (manifest['root'], manifest['root']['map'], manifest['logo']):
+    # Debian's swirl, which orchard's m1n1 shows while the 64-bit system installs; a 32-bit root's
+    # release has none (orchard docs/distribution-contract.md, 32-bit roots).
+    rows = [manifest['root'], manifest['root']['map']]
+    if arch == 'aarch64':
+        rows.append(manifest['logo'])
+        logo = (directory / manifest['logo']['file']).read_bytes()
+        assert logo.startswith(LOGO_MAGIC) and len(logo) == LOGO_BYTES, 'the logo is m1n1_logo_256128'
+    else:
+        assert 'logo' not in manifest, 'a 32-bit root has no logo'
+    for row in rows:
         path = directory / row['file']
         assert path.stat().st_size == row['bytes'] and sha(path) == row['sha256'], row['file']
-    # Debian's swirl, which orchard's m1n1 shows while the system installs.
-    logo = (directory / manifest['logo']['file']).read_bytes()
-    assert logo.startswith(LOGO_MAGIC) and len(logo) == LOGO_BYTES, 'the logo is m1n1_logo_256128'
     entries = {}
     size = elf_files = 0
     with tarfile.open(rootfile, 'r|gz') as archive:
@@ -92,6 +99,9 @@ def audit_debian(directory, manifest):
     # dpkg: the installer installs orchard's kernel .deb with it, and reads its database.
     assert 'usr/bin/dpkg' in entries and 'var/lib/dpkg/status' in entries
     status = entries['var/lib/dpkg/status'][0].decode()
+    # Debian's packages of the root's architecture, every one (Architecture: all aside).
+    arches = {line.split(': ', 1)[1] for line in status.splitlines() if line.startswith('Architecture: ')}
+    assert arches <= {debian['debian'], 'all'}, arches
     for package in ('systemd', 'openssh-server', 'python3', 'e2fsprogs', 'dosfstools', 'sudo', 'iwd', 'openresolv'):
         assert f'Package: {package}\n' in status, package
     assert 'Package: wireless-regdb\n' not in status   # the kernel package carries it

@@ -2,10 +2,41 @@
 # Debian's base: Debian 13 "trixie" from Debian's own signed mirrors, built with
 # mmdebstrap into /debroot. Debian's packages as they are, merged /usr, systemd, no kernel:
 # the installer installs orchard's kernel package with dpkg -i. build.py adds the overlay.
+# DEBIAN_ARCH is the root's Debian architecture: arm64 (the default), or armhf for Orchard's
+# 32-bit boards (apple-armv7). build_base.py sets it in front of this script.
 set -eu
+arch=${DEBIAN_ARCH:-arm64}
+case "$arch" in arm64|armhf) ;; *) echo "install-base: no Debian base for $arch" >&2; exit 2 ;; esac
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -q -y --no-install-recommends mmdebstrap ca-certificates
+apt-get install -q -y --no-install-recommends mmdebstrap ca-certificates arch-test
+# An armhf root's maintainer scripts run while it is made, in this arm64 image. An arm64 CPU
+# with AArch32 runs them itself; one without (Apple silicon, some of GitHub's arm64 runners)
+# runs them under qemu-arm, registered in binfmt_misc with the F flag as OrchardLinux/packages'
+# ci/container does, so that it serves the chroot too. The entry is this build's own, under
+# its own name, and goes when the build ends: in a rootless Podman container binfmt_misc is
+# the container's own instance; natively (CI) it is the host's, and only this entry is removed.
+binfmt=/proc/sys/fs/binfmt_misc
+entry=$binfmt/orchard-debian-base-arm
+mounted=
+cleanup() {
+  [ ! -e "$entry" ] || echo -1 > "$entry"
+  [ -z "$mounted" ] || umount "$binfmt"
+}
+trap cleanup EXIT
+if [ "$arch" = armhf ] && ! arch-test armhf; then
+  # Debian's qemu-user (static binaries), without qemu-user-binfmt: only the entry below.
+  apt-get install -q -y --no-install-recommends qemu-user
+  if [ ! -e "$binfmt/register" ]; then
+    mount -t binfmt_misc binfmt_misc "$binfmt"
+    mounted=1
+  fi
+  # qemu's own magic and mask for 32-bit little-endian ARM executables (qemu-binfmt-conf.sh),
+  # as text: binfmt_misc reads the \x escapes itself.
+  printf '%s' ':orchard-debian-base-arm:M::\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x28\x00:\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/usr/bin/qemu-arm:F' \
+    > "$binfmt/register"
+  arch-test armhf
+fi
 rm -rf /debroot
 mkdir /debroot
 sources=/tmp/debian.sources
@@ -34,7 +65,7 @@ SOURCES
 # package brings its own, and it carries the regulatory database (it replaces
 # wireless-regdb, so the root has none).
 # /proc: mounted fresh by the hooks below, never bind-mounted from outside; /sys not at all.
-mmdebstrap --variant=minbase --mode=root --format=directory --architectures=arm64 \
+mmdebstrap --variant=minbase --mode=root --format=directory --architectures="$arch" \
   --skip=chroot/mount/proc,chroot/mount/sys \
   --include=systemd,systemd-sysv,udev,mount,dbus,libpam-systemd,systemd-timesyncd,openssh-server,sudo,python3,kmod,iproute2,iputils-ping,e2fsprogs,dosfstools,util-linux,procps,iwd,openresolv,ca-certificates,tzdata,openssl,less,nano \
   --extract-hook='mount -t proc -o nosuid,nodev,noexec proc "$1/proc"' \
