@@ -119,7 +119,10 @@ def main():
             image = pinned(RECIPE)
             script = ('exec 3>&1 1>&2\n' + (RECIPE / 'install-base').read_text() +
                       f'\ntar --numeric-owner --one-file-system -C {ROOT} -cf - . >&3\n')
-            command = ['podman', 'run', '--rm', '--privileged', image, '/bin/sh', '-ec', script]
+            # The pinned digest names Debian's multi-architecture image: the platform picks arm64 from
+            # it, whichever variant of it the host's image store happens to hold.
+            command = ['podman', 'run', '--rm', '--privileged', '--platform', 'linux/arm64', image,
+                       '/bin/sh', '-ec', script]
         path = work / 'base.tar.gz'
         export(command, path)
         record = {'bytes': path.stat().st_size, 'sha256': sha(path), 'container_image': image,
