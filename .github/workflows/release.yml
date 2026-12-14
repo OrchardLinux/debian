@@ -125,6 +125,8 @@ jobs:
           name: debian-base
           path: out/downloads
       - run: bash ci/dependencies
+      # The boot artwork (boot/build-artwork.py) renders Debian's swirl with rsvg-convert.
+      - run: sudo apt-get update && sudo apt-get install -y librsvg2-bin
       - name: Assemble, audit and stage hosted assets
         env:
           REF_NAME: ${{ github.ref_name }}
@@ -136,8 +138,9 @@ jobs:
           VERSION="preview-$RUN_ID"
           TAG="v$VERSION"
           if [[ "$REF_TYPE" == tag ]]; then TAG="$REF_NAME"; VERSION="${TAG#v}"; fi
+          python boot/build-artwork.py --output out/artwork
           python build.py --base out/base/base.tar.gz --base-receipt out/base/base.tar.gz.json \
-            --orchard .orchard --version "$VERSION" --output out/release
+            --artwork out/artwork --orchard .orchard --version "$VERSION" --output out/release
           python audit.py out/release --orchard .orchard
           python -m orchard.manifests --verify-local out/release/index.toml
           # Its URLs name this repository's releases.

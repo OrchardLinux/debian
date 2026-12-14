@@ -8,6 +8,6 @@ build = "tools/build.py"
 # architecture, nothing else (aarch64 only so far).
 selects-platform = true
 # orchard's parts the release takes (orchard docs/distribution-contract.md): none. The release is
-# only its root, all of it Debian's packages and this repository's files; the installer takes the
-# kernel, boards, loaders and install tools from the orchard build the user chooses.
+# its root and its logo, all of it Debian's packages and this repository's files; the installer
+# takes the kernel, boards, loaders and install tools from the orchard build the user chooses.
 inputs = []

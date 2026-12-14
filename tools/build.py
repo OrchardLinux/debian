@@ -2,15 +2,16 @@
 """orchard build's entry (orchard.toml [release]): Debian's base, then its release.
 
 orchard runs it as `tools/build.py --version VERSION --output DIRECTORY --inputs FILE
-[--platform NAME ... | --platform all] [--arch aarch64]` in this checkout. A release is only its
-root: Debian 13 "trixie" for arm64, built by mmdebstrap (build_base.py), with this repository's
-additions (build.py). The platforms choose only the root's architecture, and Debian is built for
+[--platform NAME ... | --platform all] [--arch aarch64]` in this checkout. A release is its root:
+Debian 13 "trixie" for arm64, built by mmdebstrap (build_base.py), with this repository's additions
+(build.py); and its logo. The artwork (boot/build-artwork.py) gives the root its boot splash and the
+release its logo. The platforms choose only the root's architecture, and Debian is built for
 aarch64 only so far. The installer takes the kernel, boards, loaders and install tools from the
-orchard build the user chooses, and installs the kernel as the root's .deb. The base lands in
-out/components/base/KEY/, keyed by the files it is made from, so a build redoes it only when they
-change. The release takes none of orchard's parts (orchard.toml inputs = []); orchard build still
-hands over its inputs document (--inputs FILE), which says the architecture. This script never runs
-the orchard command. The release itself is always assembled anew.
+orchard build the user chooses, and installs the kernel as the root's .deb. The base and artwork
+land in out/components/NAME/KEY/, keyed by the files they are made from, so a build redoes them
+only when they change. The release takes none of orchard's parts (orchard.toml inputs = []);
+orchard build still hands over its inputs document (--inputs FILE), which says the architecture.
+This script never runs the orchard command. The release itself is always assembled anew.
 """
 import argparse
 import json
@@ -24,6 +25,7 @@ import snapshot  # noqa: E402  orchard's snapshot and commands; none of its Pyth
 # What each component is made from, relative to this checkout.
 INPUTS = {
     'base': ['build_base.py', 'base/Containerfile', 'base/install-base'],
+    'artwork': ['boot/build-artwork.py', 'boot/generate-logo.py', 'boot/splash.py', 'boot/artwork'],
 }
 # The root architectures Debian is built for so far: armhf needs its packages' scripts run on
 # ARMv7 (emulation or an AArch32-capable builder).
@@ -69,8 +71,11 @@ def main():
     base = snapshot.component('base', INPUTS['base'],
                               lambda path, work: python('build_base.py', '--arch', arch, '--output', path),
                               artifact='base.tar.gz')
+    artwork = snapshot.component('artwork', INPUTS['artwork'],
+                                 lambda path, work: python('boot/build-artwork.py', '--output', path),
+                                 artifact='artwork')
     python('build.py', '--arch', arch, '--base', base, '--base-receipt', base.with_name(base.name + '.json'),
-           '--orchard', orchard, '--version', args.version, '--output', args.output)
+           '--artwork', artwork, '--orchard', orchard, '--version', args.version, '--output', args.output)
     python('audit.py', args.output, '--orchard', orchard)
 
 

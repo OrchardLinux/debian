@@ -38,6 +38,8 @@ DEBIAN_SOURCES = ('Types: deb\nURIs: https://github.com/OrchardLinux/packages/re
                   'Suites: ./\nSigned-By: /usr/share/keyrings/orchardlinux-packages.gpg\n')
 DEBIAN_ARCHITECTURES = {'aarch64': {'debian': 'arm64', 'loader': 'usr/lib/ld-linux-aarch64.so.1'}}
 WANTS = 'etc/systemd/system/'
+# m1n1's custom logo (release.toml's logo): RGBA on black, 256x256 then 128x128.
+LOGO_MAGIC, LOGO_BYTES = b'm1n1_logo_256128', 16 + (256 * 256 + 128 * 128) * 4
 PROJECT = Path(__file__).resolve().parent
 # What orchard's boot-entries (boot/initramfs/install/boot-entries) runs, besides shell built-ins.
 BOOT_ENTRIES_COMMANDS = ('sh', 'awk', 'tr', 'cat', 'cp', 'mv', 'rm', 'mkdir', 'rmdir', 'od', 'dd', 'cmp',
@@ -54,9 +56,12 @@ def audit_debian(directory, manifest):
     assert manifest['install']['base'] == 'dpkg' and manifest['install']['ready'] == '/run/orchard-ready'
     assert manifest['install']['account'] == {'user': 'tablet', 'password': True, 'pin': False,
                                               'passwordless_sudo': False}
-    for row in (manifest['root'], manifest['root']['map']):
+    for row in (manifest['root'], manifest['root']['map'], manifest['logo']):
         path = directory / row['file']
         assert path.stat().st_size == row['bytes'] and sha(path) == row['sha256'], row['file']
+    # Debian's swirl, which orchard's m1n1 shows while the system installs.
+    logo = (directory / manifest['logo']['file']).read_bytes()
+    assert logo.startswith(LOGO_MAGIC) and len(logo) == LOGO_BYTES, 'the logo is m1n1_logo_256128'
     entries = {}
     size = elf_files = 0
     with tarfile.open(rootfile, 'r|gz') as archive:
@@ -126,12 +131,18 @@ def audit_debian(directory, manifest):
     assert entries['etc/machine-id'][0] == b''
     groups = {row.split(':')[0]: row.split(':')[3].split(',') for row in entries['etc/group'][0].decode().splitlines()}
     assert 'tablet' in groups['sudo']
+    # The boot splash m1n1 paints when the system starts (orchard docs/boot-contract.md, Splash):
+    # OSPL, width and height, then XRGB8888 pixels.
+    splash = entries['usr/share/orchard/splash'][0]
+    width, height = struct.unpack_from('<II', splash, 4)
+    assert splash[:4] == b'OSPL' and 0 < width <= 2048 and 0 < height <= 2048
+    assert len(splash) == 12 + width * height * 4, 'the boot splash'
     assert json.loads(entries['etc/orchard/release.json'][0])['release'] == record['release']
     users = [line.split(':') for line in entries['etc/passwd'][0].decode().splitlines()]
     assert [row[0] for row in users if 1000 <= int(row[2]) < 60000] == ['tablet']
     return {'system': 'debian', 'architecture': arch, 'elf_files': elf_files,
             'root_sha256': record['sha256'], 'root_bytes': record['bytes'],
-            'expanded_bytes': size, 'root_members': len(entries),
+            'expanded_bytes': size, 'root_members': len(entries), 'splash': [width, height],
             'debian_version': entries['etc/debian_version'][0].decode().strip(),
             'init': 'systemd', 'libc': 'glibc', 'compression': 'gzip',
             'physical_device_operations_performed': False, 'hardware_validated': False}

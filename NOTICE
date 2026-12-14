@@ -4,3 +4,6 @@ Debian's packages, which the base is built from, keep their own licenses (each p
 keys/orchardlinux-packages.gpg: the public key of OrchardLinux/packages' apt repository.
 Debian is a registered trademark of Software in the Public Interest, Inc. This is not an
 official Debian release, and no endorsement is implied.
+boot/artwork/: the Debian Open Use Logo, Copyright (c) 1999 Software in the Public Interest, Inc.,
+under the GNU LGPL version 3 or later or, at your option, CC-BY-SA 3.0 Unported
+(https://www.debian.org/logos/); its source and adaptation: boot/artwork/source.json.
