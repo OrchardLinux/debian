@@ -5,7 +5,7 @@ name = "debian"
 [release]
 build = "tools/build.py"
 # tools/build.py takes --platform NAME ... or --platform all: the platforms choose the root's
-# architecture, nothing else (aarch64 only so far).
+# architecture, nothing else (aarch64, or armv7 for apple-armv7: Debian's armhf).
 selects-platform = true
 # orchard's parts the release takes (orchard docs/distribution-contract.md): none. The release is
 # its root and its logo, all of it Debian's packages and this repository's files; the installer

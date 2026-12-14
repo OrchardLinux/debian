@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""One Debian release: Debian 13 "trixie" with systemd, the root as a block image.
+"""One Debian release of one architecture: Debian 13 "trixie" with systemd, the root as a block image.
 
 Its Base edition: a headless system, only its root, Debian's own packages with Orchard's few
 additions (the overlay: boot and USB services, SSH's settings, Orchard's apt source). The root
 holds no kernel: the installer takes everything else from the build of orchard the user
 chooses, and installs the kernel as the root's package (linux-orchard-PLATFORM, a .deb from
 OrchardLinux/packages) with dpkg -i; the root's apt keeps updating it from Orchard's apt
-repository, which it lists in /etc/apt/sources.list.d/orchard.sources. Its artwork
-(boot/build-artwork.py) is Debian's swirl: the boot splash in the root, which m1n1 paints when the
-system starts, and the release's logo, which m1n1 shows while it installs.
+repository, which it lists in /etc/apt/sources.list.d/orchard.sources. A release has one root:
+arm64 (aarch64), or armhf (armv7) for Orchard's 32-bit boards (apple-armv7); one tag publishes
+both. Its artwork (boot/build-artwork.py) is Debian's swirl: the boot splash in the root, which
+m1n1 paints when the system starts, and, for the 64-bit root, the release's logo, which m1n1 shows
+while it installs. A 32-bit root's release has no logo (orchard docs/distribution-contract.md,
+32-bit roots), as Minimal Alpine's armv7 release.
 """
 import argparse
 import gzip
@@ -25,7 +28,7 @@ from snapshot import command as orchard_command, revision as orchard_revision, r
 PROJECT = Path(__file__).resolve().parent
 OVERLAY = PROJECT / 'overlay'
 # Debian's architecture name of each root architecture.
-ARCHITECTURES = {'aarch64': 'arm64'}
+ARCHITECTURES = {'aarch64': 'arm64', 'armv7': 'armhf'}
 # The Orchard apt repository's public key (OrchardLinux/packages keys/orchardlinux-packages.gpg, a
 # binary keyring; fingerprint D0B2F26BF9B185A82440FF51EA8237D68F89C064). The kernel package installs
 # the same file.
@@ -186,8 +189,10 @@ def manifests(output, version, root, arch='aarch64'):
                                           'passwordless_sudo': False})
     document += table('root', {key: value for key, value in root.items() if key != 'map'})
     document += table('root.map', root['map'])
-    # Debian's swirl, which orchard's m1n1 shows while the system installs (logo.bin, beside it).
-    document += table('logo', receipt(output / 'logo.bin'))
+    # Debian's swirl, which orchard's m1n1 shows while the system installs (logo.bin, beside it);
+    # a 32-bit root's release names none.
+    if arch == 'aarch64':
+        document += table('logo', receipt(output / 'logo.bin'))
     path = output / 'release.toml'
     path.write_text(document)
     (output / 'index.toml').write_text('schema = 2\nkind = "orchard.index"\ndistro = "debian"\n'
@@ -213,7 +218,8 @@ def main():
         root_archive(args.base, args.base_receipt, args.artwork, output, args.version, args.arch)
         orchard_command(orchard, 'image.root_image', output / 'rootfs.tar.gz', '--output', output)
         root = json.loads((output / 'root-image.json').read_text())
-        shutil.copyfile(args.artwork / 'logo.bin', output / 'logo.bin')
+        if args.arch == 'aarch64':
+            shutil.copyfile(args.artwork / 'logo.bin', output / 'logo.bin')
         manifests(output, args.version, root, args.arch)
         (output / 'build-receipt.json').write_text(json.dumps({'distro': 'debian', 'system': 'debian',
             'version': args.version, 'architecture': args.arch, 'orchard': orchard_revision(orchard),

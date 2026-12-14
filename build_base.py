@@ -2,7 +2,9 @@
 """Build Debian's base from Debian's signed mirrors: Podman locally, native OCI/chroot in CI.
 
 base/install-base runs mmdebstrap in the digest-pinned Debian image of base/Containerfile and
-leaves Debian 13 "trixie" for arm64 in /debroot. mmdebstrap mounts /proc in that root, so the
+leaves Debian 13 "trixie" for arm64, or armhf for Orchard's 32-bit boards, in /debroot. The image
+is arm64 for both: an armhf root's maintainer scripts run on the CPU's AArch32 where it has one,
+else under qemu-arm (the recipe registers it). mmdebstrap mounts /proc in that root, so the
 recipe runs privileged: in a privileged container locally, natively as root in a chroot in CI.
 """
 import argparse
@@ -23,9 +25,16 @@ PROJECT = Path(__file__).resolve().parent
 RECIPE = PROJECT / 'base'
 # Where the recipe leaves the root inside the build image.
 ROOT = '/debroot'
-# Per userspace architecture: the receipt's description. armhf is a next step: Debian's packages
-# need their scripts run, so it needs an ARMv7-capable builder or emulation.
-ARCHITECTURES = {'aarch64': 'Debian 13 (trixie) arm64 by mmdebstrap, merged-/usr, signed Debian mirrors'}
+# Per userspace architecture: Debian's name for it and the receipt's description.
+ARCHITECTURES = {
+    'aarch64': ('arm64', 'Debian 13 (trixie) arm64 by mmdebstrap, merged-/usr, signed Debian mirrors'),
+    'armv7': ('armhf', 'Debian 13 (trixie) armhf by mmdebstrap, merged-/usr, signed Debian mirrors'),
+}
+
+
+def install_script(arch):
+    """base/install-base for ARCH's root: the recipe with its DEBIAN_ARCH set in front."""
+    return f'DEBIAN_ARCH={ARCHITECTURES[arch][0]}\n' + (RECIPE / 'install-base').read_text()
 
 
 def pinned(recipe):
@@ -36,7 +45,7 @@ def pinned(recipe):
     return matches[0]
 
 
-def native_root(work):
+def native_root(work, arch='aarch64'):
     if os.geteuid() != 0 or platform.system() != 'Linux' or platform.machine() not in ('aarch64', 'arm64'):
         raise ValueError('Native base builds require Linux ARM64 as root')
     for tool in ('skopeo', 'umoci', 'chroot', 'tar', 'mount', 'umount'):
@@ -66,8 +75,7 @@ def native_root(work):
             mounted.append(target)
         for name, minor in (('null', 3), ('zero', 5), ('random', 8), ('urandom', 9)):
             os.mknod(root / 'dev' / name, stat.S_IFCHR | 0o666, os.makedev(1, minor))
-        subprocess.run(['chroot', str(root), '/bin/sh', '-ec',
-                        (RECIPE / 'install-base').read_text()], check=True)
+        subprocess.run(['chroot', str(root), '/bin/sh', '-ec', install_script(arch)], check=True)
     finally:
         try:
             errors = []
@@ -111,16 +119,17 @@ def main():
     with tempfile.TemporaryDirectory(dir=args.output.parent, prefix='.debian-base-') as temp:
         work = Path(temp)
         if args.native:
-            root, image = native_root(work)
+            root, image = native_root(work, args.arch)
             command = ['tar', '--numeric-owner', '--one-file-system', '-C', str(root), '-cf', '-', '.']
         else:
             # The pinned image runs the recipe and hands only the root it made out, as a tar on
             # stdout (the recipe's own output goes to stderr). Its mounts stay in the container.
             image = pinned(RECIPE)
-            script = ('exec 3>&1 1>&2\n' + (RECIPE / 'install-base').read_text() +
+            script = ('exec 3>&1 1>&2\n' + install_script(args.arch) +
                       f'\ntar --numeric-owner --one-file-system -C {ROOT} -cf - . >&3\n')
             # The pinned digest names Debian's multi-architecture image: the platform picks arm64 from
-            # it, whichever variant of it the host's image store happens to hold.
+            # it, whichever variant of it the host's image store happens to hold. It builds an armhf
+            # root too.
             command = ['podman', 'run', '--rm', '--privileged', '--platform', 'linux/arm64', image,
                        '/bin/sh', '-ec', script]
         path = work / 'base.tar.gz'
@@ -129,7 +138,7 @@ def main():
                   'architecture': args.arch, 'system': 'debian',
                   'containerfile_sha256': sha(RECIPE / 'Containerfile'),
                   'install_recipe_sha256': sha(RECIPE / 'install-base'),
-                  'base': ARCHITECTURES[args.arch]}
+                  'base': ARCHITECTURES[args.arch][1]}
         os.rename(path, args.output)
         receipt.write_text(json.dumps(record, indent=2) + '\n')
     print('Base exported:', args.output)

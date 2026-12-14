@@ -7,19 +7,22 @@ This is Debian 13 "trixie" for Apple devices, built on
 Debian's own mirrors, built with mmdebstrap (merged `/usr`, systemd), not a fork. This
 is its Base edition: a headless system, with only what Orchard needs added. It is also
 an example: a whole Orchard distribution in one small repository, there to be read and
-copied.
+copied. Every release carries two roots of the same system: arm64 for 64-bit devices, and
+armhf for Apple's 32-bit devices (Orchard's `apple-armv7` platform). The installer takes
+the one of the attached board's architecture.
 
 ## What Orchard adds to plain Debian
 
 - **The kernel, as a Debian package.** The root has no kernel, initramfs or firmware.
   The installer installs Orchard's `linux-orchard-PLATFORM` `.deb` with `dpkg -i`
+  (`linux-orchard-apple-armv7` on the 32-bit boards)
   (release.toml `base = "dpkg"`). Its postinst runs orchard's `boot-entries`, which
   writes the boot entry. The package has no Depends, so the audit checks that the root
   has every command that script calls.
 - **Orchard's apt repository.** `/etc/apt/sources.list.d/orchard.sources` lists it,
   signed by `keys/orchardlinux-packages.gpg` (OrchardLinux/packages `keys/`, fingerprint
-  `D0B2F26BF9B185A82440FF51EA8237D68F89C064`). `apt upgrade` then keeps the kernel
-  updated like any other package.
+  `D0B2F26BF9B185A82440FF51EA8237D68F89C064`): its `debian-arm64` release, or `debian-armhf`
+  in the 32-bit root. `apt upgrade` then keeps the kernel updated like any other package.
 - **USB serial and USB network on every boot.** There is a login on the USB serial
   console (`serial-getty@ttyGS0`). Debian's OpenSSH is set to keys only, and makes its
   host keys on first boot. systemd-networkd brings up `usb0` at 172.16.42.1 and hands
@@ -30,7 +33,8 @@ copied.
 - **Debian's swirl on the screen.** The device shows the Debian Open Use Logo while the
   system installs (the release's `logo`) and every time it starts (the boot splash,
   `/usr/share/orchard/splash`, which m1n1 paints), until the console takes over
-  ([boot/](boot/README.md)).
+  ([boot/](boot/README.md)). Both roots carry the splash; the 32-bit root's release has no
+  logo, as orchard's contract says for 32-bit roots and as Minimal Alpine's armv7 release.
 - **Three small services** (`overlay/`):
   - a hardware check (`orchard-platform`);
   - clearing the boot splash and starting the tty1 console (`orchard-splash`);
@@ -40,8 +44,7 @@ copied.
 The one user is `tablet`, in the `sudo` group, and the installer sets its password.
 Root is locked. The system installs to `/debian` by default, beside other systems.
 Everything else (the kernel, device trees, boot chain, install tools and board data)
-comes from the Orchard build the user chooses, not from this repository. It runs on
-64-bit devices only so far.
+comes from the Orchard build the user chooses, not from this repository.
 
 ## Connect to Wi-Fi
 
@@ -63,13 +66,16 @@ Put orchard's launcher on your PATH once (see its
 
 ```sh
 orchard build        # the base and artwork if they changed, then a release in out/releases/dev-DATE-TIME, audited
+orchard build --platform apple-armv7   # the same for the 32-bit boards: the armhf root
 orchard install      # install the last build
 ORCHARD_REF=main bash ci/dependencies   # once: orchard's producers and the test tools in .venv/
 .venv/bin/python -m unittest discover -s tests
 ```
 
 The base needs a native ARM64 Podman environment that can run a privileged container
-(macOS: `podman machine` on Apple silicon). `orchard build --explain` prints what a build
+(macOS: `podman machine` on Apple silicon). The armhf base is built there too: where the CPU
+has no AArch32 (Apple silicon), its maintainer scripts run under qemu-arm, which the recipe
+registers in the container's own binfmt_misc and removes again. `orchard build --explain` prints what a build
 ran. A build checks the release, but that is not a test on hardware.
 
 ## How it is made
@@ -79,7 +85,7 @@ ran. A build checks the release, but that is not a test on hardware.
 | `orchard.toml` | makes this checkout an Orchard distribution: its name (`debian`, the distro its releases record), its build entry, and the parts of orchard it takes (none) |
 | `tools/build.py` | the entry `orchard build` runs: the base when its files changed, then the release and its audit |
 | `boot/` | the boot artwork: Debian's swirl as the boot splash and the install logo |
-| `base/` | `Containerfile` (the digest-pinned Debian image) and `install-base` (the mmdebstrap recipe run in it) |
+| `base/` | `Containerfile` (the digest-pinned Debian image) and `install-base` (the mmdebstrap recipe run in it, for arm64 or armhf) |
 | `build_base.py` | builds the base: in a privileged Podman container locally, natively as root in CI |
 | `overlay/` | the files added to Debian: systemd units, sshd's keys-only settings, the USB network, the helpers |
 | `keys/` | the public key of Orchard's apt repository |
@@ -103,8 +109,11 @@ python3 audit.py out/releases/VERSION --orchard "$ORCHARD"
 ```
 
 1. **Base.** `build_base.py` runs `base/install-base` in the pinned Debian image. That
-   script installs mmdebstrap and builds trixie for arm64 from Debian's signed mirrors
-   into `/debroot`. The result has no kernel, no SSH host keys and an empty machine ID,
+   script installs mmdebstrap and builds trixie for arm64, or armhf (`--arch armv7`), from
+   Debian's signed mirrors into `/debroot`. The image is arm64 for both. An armhf root's
+   maintainer scripts run on the CPU's AArch32 where it has one; otherwise the recipe
+   registers qemu-arm in binfmt_misc with the F flag (as OrchardLinux/packages'
+   `ci/container` does) under its own name, and removes that entry when it is done. The result has no kernel, no SSH host keys and an empty machine ID,
    and it has the user `tablet`. mmdebstrap mounts only a fresh `/proc` in that root,
    never a bind of the outside one. Package versions are recorded in
    `/etc/debian-packages.lock`. The base is kept in `out/components/` and rebuilt only
@@ -116,14 +125,12 @@ python3 audit.py out/releases/VERSION --orchard "$ORCHARD"
    and key into one root archive. It makes that archive the block image the installer writes
    (`orchard.image.root_image`), then writes `release.toml` and the `index.toml` that
    pins it. `release.toml` holds the root, `base = "dpkg"`, `default_root = "/debian"`,
-   the account and the logo (`logo.bin`, beside it).
+   the account and, for arm64, the logo (`logo.bin`, beside it).
 4. **Audit.** `audit.py` reads the root without extracting it on the host. It checks
    what every boot and the install need: systemd, the USB serial console, SSH, the USB
    network, Orchard's apt source and key, the one user in `sudo`, the splash and the logo,
-   no kernel and no private state.
-
-armhf (32-bit) is a next step. Debian's packages need their scripts run, so it needs
-an ARMv7-capable builder or emulation.
+   no kernel and no private state; and that every ELF file and package is of the root's
+   architecture. It audits both roots alike.
 
 ## Start your own distribution
 
@@ -145,9 +152,11 @@ says what a release must contain. The other standard distributions are
 `.github/workflows/tests.yml` runs the tests on pull requests and `main`.
 `.github/workflows/release.yml` builds a release for every tag `vX.Y.Z` and for manual
 dispatches:
-- the base is built natively on Linux ARM64 (`skopeo`/`umoci` and a chroot, the same
-  recipe as locally);
-- then the release is built, audited and published with `orchard.image.publish`;
+- both bases, arm64 and armhf, are built natively on Linux ARM64 (`skopeo`/`umoci` and a
+  chroot, the same recipe as locally; armhf under qemu-arm where the runner has no AArch32);
+- then both roots' releases are built, audited and published together with
+  `orchard.image.publish`: one tag, an index that pins `[release]` (arm64) and
+  `[releases.armv7]` (`release-armv7.toml`, `root-armv7.blocks.zst`);
 - every asset is attested, and the attestation bundle `debian-build.sigstore.jsonl`
   is kept beside the assets;
 - a tag makes a **draft** release titled "Debian X.Y.Z".

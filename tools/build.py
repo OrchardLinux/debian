@@ -2,11 +2,12 @@
 """orchard build's entry (orchard.toml [release]): Debian's base, then its release.
 
 orchard runs it as `tools/build.py --version VERSION --output DIRECTORY --inputs FILE
-[--platform NAME ... | --platform all] [--arch aarch64]` in this checkout. A release is its root:
-Debian 13 "trixie" for arm64, built by mmdebstrap (build_base.py), with this repository's additions
-(build.py); and its logo. The artwork (boot/build-artwork.py) gives the root its boot splash and the
-release its logo. The platforms choose only the root's architecture, and Debian is built for
-aarch64 only so far. The installer takes the kernel, boards, loaders and install tools from the
+[--platform NAME ... | --platform all] [--arch aarch64|armv7]` in this checkout. A release is its
+root: Debian 13 "trixie" for arm64, or armhf for the 32-bit platform (apple-armv7), built by
+mmdebstrap (build_base.py), with this repository's additions (build.py); and, for arm64, its logo.
+The artwork (boot/build-artwork.py) gives the root its boot splash and the release its logo. The
+platforms choose only the root's architecture: the selected platforms', else --arch, else aarch64.
+The installer takes the kernel, boards, loaders and install tools from the
 orchard build the user chooses, and installs the kernel as the root's .deb. The base and artwork
 land in out/components/NAME/KEY/, keyed by the files they are made from, so a build redoes them
 only when they change. The release takes none of orchard's parts (orchard.toml inputs = []);
@@ -25,11 +26,11 @@ import snapshot  # noqa: E402  orchard's snapshot and commands; none of its Pyth
 # What each component is made from, relative to this checkout.
 INPUTS = {
     'base': ['build_base.py', 'base/Containerfile', 'base/install-base'],
+    'base-armv7': ['build_base.py', 'base/Containerfile', 'base/install-base'],
     'artwork': ['boot/build-artwork.py', 'boot/generate-logo.py', 'boot/splash.py', 'boot/artwork'],
 }
-# The root architectures Debian is built for so far: armhf needs its packages' scripts run on
-# ARMv7 (emulation or an AArch32-capable builder).
-ARCHITECTURES = ('aarch64',)
+# The root architectures Debian is built for: arm64, and armhf for the 32-bit boards.
+ARCHITECTURES = ('aarch64', 'armv7')
 
 
 def python(*argv):
@@ -63,12 +64,13 @@ def main():
         parser.error('one release has one root: choose platforms of one architecture')
     arch = architectures.pop() if architectures else 'aarch64'
     if arch not in ARCHITECTURES:
-        parser.error(f'Debian is built for {", ".join(ARCHITECTURES)} only so far, not {arch}')
+        parser.error(f'Debian is built for {", ".join(ARCHITECTURES)}, not {arch}')
     if args.inputs is not None and args.inputs.is_file():
         document = json.loads(args.inputs.read_text())
-        if document.get('architecture') == 'arm':
+        if (document.get('architecture') == 'arm') != (arch == 'armv7'):
             parser.error(f'{args.inputs} is for another root architecture than {arch}')
-    base = snapshot.component('base', INPUTS['base'],
+    name = 'base' if arch == 'aarch64' else f'base-{arch}'
+    base = snapshot.component(name, INPUTS[name],
                               lambda path, work: python('build_base.py', '--arch', arch, '--output', path),
                               artifact='base.tar.gz')
     artwork = snapshot.component('artwork', INPUTS['artwork'],

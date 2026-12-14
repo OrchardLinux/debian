@@ -26,8 +26,10 @@ not used.
   `/usr/share/orchard/splash`; orchard's `boot-entries` copies it beside each boot entry,
   and m1n1 paints it when the entry starts, before the kernel.
 - `DIR/logo.bin`: m1n1's custom logo (`m1n1_logo_256128`: RGBA on black, 256×256 then
-  128×128). `build.py` puts it in the release as its `logo`; the installer hands it to
-  orchard's m1n1, which shows it while the system installs.
+  128×128). `build.py` puts it in the 64-bit release as its `logo`; the installer hands it
+  to orchard's m1n1, which shows it while the system installs. The 32-bit (armhf) release has
+  no logo (orchard `docs/distribution-contract.md`, 32-bit roots); its root carries the
+  splash all the same.
 
 `generate-logo.py` renders the mark with `rsvg-convert` (the only tool it needs) and
 flattens it on black; `splash.py` writes the splash format. `tools/build.py` (the
