@@ -6,7 +6,9 @@ additions (the overlay: boot and USB services, SSH's settings, Orchard's apt sou
 holds no kernel: the installer takes everything else from the build of orchard the user
 chooses, and installs the kernel as the root's package (linux-orchard-PLATFORM, a .deb from
 OrchardLinux/packages) with dpkg -i; the root's apt keeps updating it from Orchard's apt
-repository, which it lists in /etc/apt/sources.list.d/orchard.sources.
+repository, which it lists in /etc/apt/sources.list.d/orchard.sources. Its artwork
+(boot/build-artwork.py) is Debian's swirl: the boot splash in the root, which m1n1 paints when the
+system starts, and the release's logo, which m1n1 shows while it installs.
 """
 import argparse
 import gzip
@@ -32,6 +34,8 @@ KEYRING_PATH = 'usr/share/keyrings/orchardlinux-packages.gpg'
 REPOSITORY = 'https://github.com/OrchardLinux/packages/releases/download/debian-{arch}/'
 # Our units, started on every boot (systemctl enable, as files).
 UNITS = ('orchard-platform.service', 'orchard-splash.service', 'orchard-ready.service')
+# The boot splash: m1n1 paints it when an entry starts (orchard docs/boot-contract.md, Splash).
+SPLASH_PATH = 'usr/share/orchard/splash'
 
 
 def sources(arch):
@@ -40,7 +44,7 @@ def sources(arch):
             'Signed-By: /' + KEYRING_PATH + '\n')
 
 
-def overlay(arch, version):
+def overlay(arch, version, splash):
     """{path: (bytes, mode)}: what this repository adds to Debian's root."""
     result = {}
     for path in OVERLAY.rglob('*'):
@@ -56,17 +60,18 @@ def overlay(arch, version):
         'etc/hosts': (b'127.0.0.1 localhost\n127.0.1.1 orchard-debian\n::1 localhost ip6-localhost ip6-loopback\n', 0o644),
         'etc/resolv.conf': (b'# Configure DNS with your network; no baked-in host state.\n', 0o644),
         KEYRING_PATH: (KEYRING.read_bytes(), 0o644),
+        SPLASH_PATH: (Path(splash).read_bytes(), 0o644),
     })
     return result
 
 
-def root_archive(base, base_receipt, output, version, arch='aarch64'):
+def root_archive(base, base_receipt, artwork, output, version, arch='aarch64'):
     record = json.loads(base_receipt.read_text())
     if base.is_symlink() or base.stat().st_size != record['bytes'] or sha(base) != record['sha256']:
         raise ValueError('Debian base differs from receipt')
     if record.get('system') != 'debian' or record.get('architecture') != arch:
         raise ValueError(f'The base is {record.get("system")} {record.get("architecture")}, not debian {arch}')
-    additions = overlay(arch, version)
+    additions = overlay(arch, version, Path(artwork) / 'splash')
     seen, dirs = set(), set()
     expanded = count = 0
     path = output / 'rootfs.tar.gz'
@@ -163,7 +168,7 @@ def space(root_map):
 
 
 def manifests(output, version, root, arch='aarch64'):
-    """release.toml (orchard's schema 2) and the index that pins it: the root and how to install it.
+    """release.toml (orchard's schema 2) and the index that pins it: the root, how to install it, the logo.
 
     ROOT is orchard.image.root_image's table. distro is orchard.toml's name; the system is
     Debian, installed beside other systems in /debian by default.
@@ -181,6 +186,8 @@ def manifests(output, version, root, arch='aarch64'):
                                           'passwordless_sudo': False})
     document += table('root', {key: value for key, value in root.items() if key != 'map'})
     document += table('root.map', root['map'])
+    # Debian's swirl, which orchard's m1n1 shows while the system installs (logo.bin, beside it).
+    document += table('logo', receipt(output / 'logo.bin'))
     path = output / 'release.toml'
     path.write_text(document)
     (output / 'index.toml').write_text('schema = 2\nkind = "orchard.index"\ndistro = "debian"\n'
@@ -190,7 +197,7 @@ def manifests(output, version, root, arch='aarch64'):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    for name in ('base', 'base-receipt', 'output'):
+    for name in ('base', 'base-receipt', 'artwork', 'output'):
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--version', required=True)
     parser.add_argument('--arch', choices=sorted(ARCHITECTURES), default='aarch64', help="the root's architecture")
@@ -203,13 +210,15 @@ def main():
     with tempfile.TemporaryDirectory(prefix='.debian-build-', dir=args.output.parent) as temp:
         output = Path(temp) / 'release'
         output.mkdir()
-        root_archive(args.base, args.base_receipt, output, args.version, args.arch)
+        root_archive(args.base, args.base_receipt, args.artwork, output, args.version, args.arch)
         orchard_command(orchard, 'image.root_image', output / 'rootfs.tar.gz', '--output', output)
         root = json.loads((output / 'root-image.json').read_text())
+        shutil.copyfile(args.artwork / 'logo.bin', output / 'logo.bin')
         manifests(output, args.version, root, args.arch)
         (output / 'build-receipt.json').write_text(json.dumps({'distro': 'debian', 'system': 'debian',
             'version': args.version, 'architecture': args.arch, 'orchard': orchard_revision(orchard),
             'base': json.loads(args.base_receipt.read_text()),
+            'artwork': {name: receipt(args.artwork / name) for name in ('splash', 'logo.bin')},
             'physical_device_operations_performed': False, 'hardware_validated': False}, indent=2) + '\n')
         shutil.rmtree(output / '.work', ignore_errors=True)
         os.rename(output, args.output)

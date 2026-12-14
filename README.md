@@ -24,6 +24,10 @@ copied.
   console (`serial-getty@ttyGS0`). Debian's OpenSSH is set to keys only, and makes its
   host keys on first boot. systemd-networkd brings up `usb0` at 172.16.42.1 and hands
   out .2 by DHCP.
+- **Debian's swirl on the screen.** The device shows the Debian Open Use Logo while the
+  system installs (the release's `logo`) and every time it starts (the boot splash,
+  `/usr/share/orchard/splash`, which m1n1 paints), until the console takes over
+  ([boot/](boot/README.md)).
 - **Three small services** (`overlay/`):
   - a hardware check (`orchard-platform`);
   - clearing the boot splash and starting the tty1 console (`orchard-splash`);
@@ -42,7 +46,7 @@ Put orchard's launcher on your PATH once (see its
 [README](https://github.com/OrchardLinux/orchard#develop)), then, in this checkout:
 
 ```sh
-orchard build        # the base if it changed, then a release in out/releases/dev-DATE-TIME, audited
+orchard build        # the base and artwork if they changed, then a release in out/releases/dev-DATE-TIME, audited
 orchard install      # install the last build
 ORCHARD_REF=main bash ci/dependencies   # once: orchard's producers and the test tools in .venv/
 .venv/bin/python -m unittest discover -s tests
@@ -58,6 +62,7 @@ ran. A build checks the release, but that is not a test on hardware.
 | --- | --- |
 | `orchard.toml` | makes this checkout an Orchard distribution: its name (`debian`, the distro its releases record), its build entry, and the parts of orchard it takes (none) |
 | `tools/build.py` | the entry `orchard build` runs: the base when its files changed, then the release and its audit |
+| `boot/` | the boot artwork: Debian's swirl as the boot splash and the install logo |
 | `base/` | `Containerfile` (the digest-pinned Debian image) and `install-base` (the mmdebstrap recipe run in it) |
 | `build_base.py` | builds the base: in a privileged Podman container locally, natively as root in CI |
 | `overlay/` | the files added to Debian: systemd units, sshd's keys-only settings, the USB network, the helpers |
@@ -75,8 +80,9 @@ from an orchard snapshot (orchard's
 
 ```sh
 python3 build_base.py --output out/base/base.tar.gz
+python3 boot/build-artwork.py --output out/artwork
 python3 build.py --base out/base/base.tar.gz --base-receipt out/base/base.tar.gz.json \
-  --orchard "$ORCHARD" --version VERSION --output out/releases/VERSION
+  --artwork out/artwork --orchard "$ORCHARD" --version VERSION --output out/releases/VERSION
 python3 audit.py out/releases/VERSION --orchard "$ORCHARD"
 ```
 
@@ -87,15 +93,18 @@ python3 audit.py out/releases/VERSION --orchard "$ORCHARD"
    never a bind of the outside one. Package versions are recorded in
    `/etc/debian-packages.lock`. The base is kept in `out/components/` and rebuilt only
    when its files change.
-2. **Release.** `build.py` puts the base, `overlay/` and Orchard's apt source and key
-   into one root archive. It makes that archive the block image the installer writes
+2. **Artwork.** `boot/build-artwork.py` renders the swirl (`boot/artwork/`) into the boot
+   splash and m1n1's logo. It needs `rsvg-convert`, and is kept in `out/components/` like
+   the base.
+3. **Release.** `build.py` puts the base, `overlay/`, the splash and Orchard's apt source
+   and key into one root archive. It makes that archive the block image the installer writes
    (`orchard.image.root_image`), then writes `release.toml` and the `index.toml` that
-   pins it. `release.toml` holds the root, `base = "dpkg"`, `default_root = "/debian"`
-   and the account, and no logo.
-3. **Audit.** `audit.py` reads the root without extracting it on the host. It checks
+   pins it. `release.toml` holds the root, `base = "dpkg"`, `default_root = "/debian"`,
+   the account and the logo (`logo.bin`, beside it).
+4. **Audit.** `audit.py` reads the root without extracting it on the host. It checks
    what every boot and the install need: systemd, the USB serial console, SSH, the USB
-   network, Orchard's apt source and key, the one user in `sudo`, no kernel and no
-   private state.
+   network, Orchard's apt source and key, the one user in `sudo`, the splash and the logo,
+   no kernel and no private state.
 
 armhf (32-bit) is a next step. Debian's packages need their scripts run, so it needs
 an ARMv7-capable builder or emulation.
@@ -134,4 +143,5 @@ Publishing needs an orchard whose `orchard.image.publish` takes `--repository` a
 
 See [LICENSE](LICENSE) and [NOTICE](NOTICE). Debian is a registered trademark of
 Software in the Public Interest, Inc.; this is not an official Debian release, and no
-endorsement is implied.
+endorsement is implied. The boot artwork is the Debian Open Use Logo (LGPL-3.0-or-later or
+CC-BY-SA-3.0), see `boot/artwork/source.json`.

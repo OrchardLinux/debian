@@ -4,6 +4,7 @@ import inspect
 import io
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -76,12 +77,22 @@ def fake_base(path):
     return receipt
 
 
+def fake_artwork(directory):
+    """What boot/build-artwork.py makes: a 2x2 splash and a logo of m1n1's size."""
+    directory.mkdir()
+    (directory / 'splash').write_bytes(b'OSPL' + (2).to_bytes(4, 'little') * 2 + bytes(16))
+    (directory / 'logo.bin').write_bytes(audit.LOGO_MAGIC + bytes(audit.LOGO_BYTES - 16))
+    return directory
+
+
 def release(output, version='0.1.0'):
     """The release build.py writes, with a fake block image in place of orchard's."""
     receipt = fake_base(output / 'base.tar.gz')
+    artwork = fake_artwork(output / 'artwork')
     release = output / 'release'
     release.mkdir()
-    record = debian.root_archive(output / 'base.tar.gz', receipt, release, version)
+    record = debian.root_archive(output / 'base.tar.gz', receipt, artwork, release, version)
+    shutil.copyfile(artwork / 'logo.bin', release / 'logo.bin')
     (release / 'root.blocks.zst').write_bytes(b'blocks')
     (release / 'root.map.json').write_text(json.dumps(ROOT_MAP))
     root = {**debian.receipt(release / 'root.blocks.zst'), 'compression': 'zstd', 'format': 'blocks',
@@ -113,6 +124,8 @@ class DebianRelease(unittest.TestCase):
                 self.assertEqual(read('usr/libexec/orchard-console'),
                                  (PROJECT / 'overlay/usr/libexec/orchard-console').read_bytes())
                 self.assertTrue(archive.getmember('usr/libexec/orchard-ready').mode & 0o111)
+                # m1n1 paints it when the system starts.
+                self.assertTrue(read('usr/share/orchard/splash').startswith(b'OSPL'))
             self.assertNotIn('dev/null', names)
             self.assertIn('usr/share/keyrings/orchardlinux-packages.gpg', names)
             self.assertEqual(audit.audit(output)['system'], 'debian')
@@ -143,7 +156,8 @@ class DebianRelease(unittest.TestCase):
                 'default_root': '/debian', 'base': 'dpkg', 'ready': '/run/orchard-ready',
                 'minimum_bytes': 1_500_000_000, 'recommended_bytes': 4_000_000_000,
                 'account': {'user': 'tablet', 'password': True, 'pin': False, 'passwordless_sudo': False}})
-            self.assertNotIn('logo', manifest)
+            # The swirl m1n1 shows while it installs.
+            self.assertEqual(manifest['logo'], debian.receipt(output / 'logo.bin'))
             self.assertFalse(audit.ORCHARDS & manifest.keys())
             validate_dpkg(self, manifest)
             if 'repository' not in inspect.signature(publish).parameters:
@@ -153,6 +167,14 @@ class DebianRelease(unittest.TestCase):
             self.assertEqual(hosted['distro'], 'debian')
             self.assertEqual(hosted['release']['url'],
                              'https://github.com/OrchardLinux/debian/releases/download/v0.1.0/release.toml')
+
+
+    def test_the_audit_refuses_a_release_without_the_logo(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output, _, path = release(Path(directory))
+            (output / 'logo.bin').write_bytes(b'not a logo')
+            with self.assertRaises(AssertionError):
+                audit.audit(output)
 
 
 class DebianBase(unittest.TestCase):
