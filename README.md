@@ -24,6 +24,9 @@ copied.
   console (`serial-getty@ttyGS0`). Debian's OpenSSH is set to keys only, and makes its
   host keys on first boot. systemd-networkd brings up `usb0` at 172.16.42.1 and hands
   out .2 by DHCP.
+- **Wi-Fi with iwd.** iwd starts on every boot and sets up the address, route and DNS by
+  itself (`/etc/iwd/main.conf`), handing DNS to openresolv, with no other daemon. The USB
+  network stays the link to the computer only. Wi-Fi firmware comes with Orchard's kernel.
 - **Debian's swirl on the screen.** The device shows the Debian Open Use Logo while the
   system installs (the release's `logo`) and every time it starts (the boot splash,
   `/usr/share/orchard/splash`, which m1n1 paints), until the console takes over
@@ -39,6 +42,19 @@ Root is locked. The system installs to `/debian` by default, beside other system
 Everything else (the kernel, device trees, boot chain, install tools and board data)
 comes from the Orchard build the user chooses, not from this repository. It runs on
 64-bit devices only so far.
+
+## Connect to Wi-Fi
+
+The USB network reaches only the computer, so the system gets online over Wi-Fi. Log in
+(USB serial or SSH) and connect to your network:
+
+```sh
+iwctl station wlan0 connect "NETWORK NAME"   # asks for the passphrase
+```
+
+`wlan0` is the usual name; `iwctl station list` shows yours. iwd remembers the network and
+connects again on every boot. Then `sudo apt update && sudo apt upgrade` brings Debian's
+updates and Orchard's kernel.
 
 ## Build it
 
