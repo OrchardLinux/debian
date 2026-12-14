@@ -92,7 +92,7 @@ def audit_debian(directory, manifest):
     # dpkg: the installer installs orchard's kernel .deb with it, and reads its database.
     assert 'usr/bin/dpkg' in entries and 'var/lib/dpkg/status' in entries
     status = entries['var/lib/dpkg/status'][0].decode()
-    for package in ('systemd', 'openssh-server', 'python3', 'e2fsprogs', 'dosfstools', 'sudo'):
+    for package in ('systemd', 'openssh-server', 'python3', 'e2fsprogs', 'dosfstools', 'sudo', 'iwd', 'openresolv'):
         assert f'Package: {package}\n' in status, package
     assert 'Package: wireless-regdb\n' not in status   # the kernel package carries it
     assert not any(line.startswith('Package: linux-image') for line in status.splitlines())
@@ -114,6 +114,12 @@ def audit_debian(directory, manifest):
     assert b'Name=usb0' in entries['usr/lib/systemd/network/50-orchard-usb.network'][0]
     assert b'ssh-keygen -A' in entries['usr/lib/systemd/system/ssh.service.d/orchard.conf'][0]
     assert b'PasswordAuthentication no' in entries['etc/ssh/sshd_config.d/orchard.conf'][0]
+    # Wi-Fi, the way to the internet and to the kernel's updates: iwd on every boot, which sets up
+    # the address, route and DNS itself and writes DNS through openresolv.
+    assert entries[WANTS + 'multi-user.target.wants/iwd.service'][2].endswith('lib/systemd/system/iwd.service')
+    assert 'usr/libexec/iwd' in entries and 'usr/bin/iwctl' in entries and 'usr/sbin/resolvconf' in entries
+    iwd = entries['etc/iwd/main.conf'][0].decode().splitlines()
+    assert 'EnableNetworkConfiguration=true' in iwd and 'NameResolvingService=resolvconf' in iwd
     for unit in ('orchard-platform.service', 'orchard-splash.service', 'orchard-ready.service'):
         assert entries[WANTS + 'multi-user.target.wants/' + unit][2] == '/usr/lib/systemd/system/' + unit
     # resize2fs, fsck.vfat, chpasswd and python3: what the install finish step runs in the root.

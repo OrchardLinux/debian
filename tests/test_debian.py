@@ -30,7 +30,8 @@ audit = load('debian_audit', 'audit.py')
 base = load('debian_base', 'build_base.py')
 ROOT_MAP = {'format': 1, 'block_size': 4096, 'blocks': 219_727, 'restored_bytes': 300_000_000, 'ranges': []}
 STATUS = ''.join(f'Package: {name}\nStatus: install ok installed\n\n'
-                 for name in ('systemd', 'openssh-server', 'python3', 'e2fsprogs', 'dosfstools', 'sudo'))
+                 for name in ('systemd', 'openssh-server', 'python3', 'e2fsprogs', 'dosfstools', 'sudo', 'iwd',
+                              'openresolv'))
 WANTS = 'etc/systemd/system/'
 
 
@@ -45,7 +46,8 @@ def fake_base(path):
         'etc/group': b'root:x:0:\nsudo:x:27:tablet\ntablet:x:1000:\n', 'etc/machine-id': b'',
         'etc/hostname': b'builder\n',
         **{name: b'#!/bin/sh\n' for name in ('usr/sbin/resize2fs', 'usr/sbin/fsck.vfat', 'usr/sbin/chpasswd',
-                                             'usr/bin/python3', 'usr/sbin/sshd')},
+                                             'usr/bin/python3', 'usr/sbin/sshd', 'usr/libexec/iwd', 'usr/bin/iwctl',
+                                             'usr/sbin/resolvconf')},
         **{'usr/bin/' + name: b'#!/bin/sh\n' for name in audit.BOOT_ENTRIES_COMMANDS if name != 'dpkg'},
     }
     links = {'lib': 'usr/lib', 'bin': 'usr/bin', 'sbin': 'usr/sbin', 'usr/sbin/init': '../lib/systemd/systemd',
@@ -53,7 +55,8 @@ def fake_base(path):
              WANTS + 'getty.target.wants/serial-getty@ttyGS0.service': '/usr/lib/systemd/system/serial-getty@.service',
              WANTS + 'multi-user.target.wants/ssh.service': '/usr/lib/systemd/system/ssh.service',
              WANTS + 'multi-user.target.wants/systemd-networkd.service':
-                 '/usr/lib/systemd/system/systemd-networkd.service'}
+                 '/usr/lib/systemd/system/systemd-networkd.service',
+             WANTS + 'multi-user.target.wants/iwd.service': '/usr/lib/systemd/system/iwd.service'}
     with tarfile.open(path, 'w:gz') as archive:
         def add(name, kind=tarfile.DIRTYPE, data=b'', link='', mode=0o755):
             member = tarfile.TarInfo(name)
@@ -126,6 +129,7 @@ class DebianRelease(unittest.TestCase):
                 self.assertTrue(archive.getmember('usr/libexec/orchard-ready').mode & 0o111)
                 # m1n1 paints it when the system starts.
                 self.assertTrue(read('usr/share/orchard/splash').startswith(b'OSPL'))
+                self.assertIn(b'EnableNetworkConfiguration=true', read('etc/iwd/main.conf'))
             self.assertNotIn('dev/null', names)
             self.assertIn('usr/share/keyrings/orchardlinux-packages.gpg', names)
             self.assertEqual(audit.audit(output)['system'], 'debian')
@@ -189,6 +193,9 @@ class DebianBase(unittest.TestCase):
         for package in ('linux-image', 'initramfs-tools', 'wireless-regdb', 'firmware'):
             self.assertNotIn(package, included)
         self.assertIn('rm -f /debroot/etc/ssh/ssh_host_*', recipe)
+        # Wi-Fi: iwd, started on every boot (Debian's package leaves it disabled), and openresolv for DNS.
+        self.assertIn(',iwd,openresolv,', included)
+        self.assertIn('iwd.service', next(line for line in recipe.splitlines() if 'systemctl enable' in line))
 
     def test_native_debian_base_runs_the_recipe_and_returns_its_root(self):
         with tempfile.TemporaryDirectory() as directory:

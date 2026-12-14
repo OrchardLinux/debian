@@ -27,18 +27,21 @@ SOURCES
 # boot); python3 (the finishing program and the console helpers);
 # e2fsprogs (resize2fs), dosfstools (the check of /boot), passwd's chpasswd, tzdata for the
 # time zone; sudo for the one user; mount, which orchard's boot-entries (the kernel package's
-# postinst) mounts /boot with, besides Debian's essential coreutils, diffutils and mawk. No kernel, initramfs or firmware: orchard's kernel
+# postinst) mounts /boot with, besides Debian's essential coreutils, diffutils and mawk; iwd for
+# Wi-Fi, the system's way to the internet (and to apt upgrade, which brings Orchard's kernel):
+# it sets up the address, route and DNS itself (overlay/etc/iwd/main.conf), and writes DNS
+# through openresolv's resolvconf, with no other daemon. No kernel, initramfs or firmware: orchard's kernel
 # package brings its own, and it carries the regulatory database (it replaces
 # wireless-regdb, so the root has none).
 # /proc: mounted fresh by the hooks below, never bind-mounted from outside; /sys not at all.
 mmdebstrap --variant=minbase --mode=root --format=directory --architectures=arm64 \
   --skip=chroot/mount/proc,chroot/mount/sys \
-  --include=systemd,systemd-sysv,udev,mount,dbus,libpam-systemd,systemd-timesyncd,openssh-server,sudo,python3,kmod,iproute2,iputils-ping,e2fsprogs,dosfstools,util-linux,procps,ca-certificates,tzdata,openssl,less,nano \
+  --include=systemd,systemd-sysv,udev,mount,dbus,libpam-systemd,systemd-timesyncd,openssh-server,sudo,python3,kmod,iproute2,iputils-ping,e2fsprogs,dosfstools,util-linux,procps,iwd,openresolv,ca-certificates,tzdata,openssl,less,nano \
   --extract-hook='mount -t proc -o nosuid,nodev,noexec proc "$1/proc"' \
   --customize-hook='rm -f "$1/etc/apt/sources.list" "$1"/etc/apt/sources.list.d/*' \
   --customize-hook="cp $sources \"\$1/etc/apt/sources.list.d/debian.sources\"" \
   --customize-hook='chroot "$1" useradd --create-home --uid 1000 --user-group --groups sudo --shell /bin/bash tablet' \
-  --customize-hook='chroot "$1" systemctl enable systemd-networkd.service serial-getty@ttyGS0.service' \
+  --customize-hook='chroot "$1" systemctl enable systemd-networkd.service serial-getty@ttyGS0.service iwd.service' \
   --customize-hook='chroot "$1" systemctl disable systemd-networkd-wait-online.service' \
   --customize-hook='chroot "$1" dpkg-query -W -f "\${Package} \${Version} \${Architecture}\n" > "$1/etc/debian-packages.lock"' \
   --customize-hook='umount "$1/proc"' \
@@ -57,5 +60,6 @@ test -x /debroot/usr/sbin/fsck.vfat
 test -x /debroot/usr/sbin/chpasswd
 test -x /debroot/usr/sbin/sshd
 test -x /debroot/usr/lib/systemd/systemd
+test -x /debroot/usr/libexec/iwd -a -x /debroot/usr/bin/iwctl -a -x /debroot/usr/sbin/resolvconf
 test ! -e /debroot/usr/lib/modules
 test -z "$(ls /debroot/proc)"
