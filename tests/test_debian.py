@@ -31,7 +31,7 @@ base = load('debian_base', 'build_base.py')
 ROOT_MAP = {'format': 1, 'block_size': 4096, 'blocks': 219_727, 'restored_bytes': 300_000_000, 'ranges': []}
 STATUS = ''.join(f'Package: {name}\nStatus: install ok installed\n\n'
                  for name in ('systemd', 'openssh-server', 'python3', 'e2fsprogs', 'dosfstools', 'sudo', 'iwd',
-                              'openresolv'))
+                              'openresolv', 'bluez'))
 WANTS = 'etc/systemd/system/'
 
 
@@ -56,7 +56,8 @@ def fake_base(path, arch='aarch64', status=None):
         'etc/hostname': b'builder\n',
         **{name: b'#!/bin/sh\n' for name in ('usr/sbin/resize2fs', 'usr/sbin/fsck.vfat', 'usr/sbin/chpasswd',
                                              'usr/bin/python3', 'usr/sbin/sshd', 'usr/libexec/iwd', 'usr/bin/iwctl',
-                                             'usr/sbin/resolvconf', 'usr/bin/loginctl')},
+                                             'usr/sbin/resolvconf', 'usr/bin/loginctl',
+                                             'usr/libexec/bluetooth/bluetoothd', 'usr/bin/bluetoothctl')},
         **{'usr/bin/' + name: b'#!/bin/sh\n' for name in audit.BOOT_ENTRIES_COMMANDS if name != 'dpkg'},
     }
     links = {'lib': 'usr/lib', 'bin': 'usr/bin', 'sbin': 'usr/sbin', 'usr/sbin/init': '../lib/systemd/systemd',
@@ -65,7 +66,8 @@ def fake_base(path, arch='aarch64', status=None):
              WANTS + 'multi-user.target.wants/ssh.service': '/usr/lib/systemd/system/ssh.service',
              WANTS + 'multi-user.target.wants/systemd-networkd.service':
                  '/usr/lib/systemd/system/systemd-networkd.service',
-             WANTS + 'multi-user.target.wants/iwd.service': '/usr/lib/systemd/system/iwd.service'}
+             WANTS + 'multi-user.target.wants/iwd.service': '/usr/lib/systemd/system/iwd.service',
+             WANTS + 'bluetooth.target.wants/bluetooth.service': '/usr/lib/systemd/system/bluetooth.service'}
     with tarfile.open(path, 'w:gz') as archive:
         def add(name, kind=tarfile.DIRTYPE, data=b'', link='', mode=0o755):
             member = tarfile.TarInfo(name)
@@ -222,6 +224,9 @@ class DebianBase(unittest.TestCase):
         # Wi-Fi: iwd, started on every boot (Debian's package leaves it disabled), and openresolv for DNS.
         self.assertIn(',iwd,openresolv,', included)
         self.assertIn('iwd.service', next(line for line in recipe.splitlines() if 'systemctl enable' in line))
+        # Bluetooth keyboards: Debian's BlueZ, enabled (orchard-pair runs its bluetoothctl).
+        self.assertIn(',bluez,', included)
+        self.assertIn('bluetooth.service', next(line for line in recipe.splitlines() if 'systemctl enable' in line))
 
     def test_native_debian_base_runs_the_recipe_and_returns_its_root(self):
         with tempfile.TemporaryDirectory() as directory:

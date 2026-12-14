@@ -102,7 +102,7 @@ def audit_debian(directory, manifest):
     # Debian's packages of the root's architecture, every one (Architecture: all aside).
     arches = {line.split(': ', 1)[1] for line in status.splitlines() if line.startswith('Architecture: ')}
     assert arches <= {debian['debian'], 'all'}, arches
-    for package in ('systemd', 'openssh-server', 'python3', 'e2fsprogs', 'dosfstools', 'sudo', 'iwd', 'openresolv'):
+    for package in ('systemd', 'openssh-server', 'python3', 'e2fsprogs', 'dosfstools', 'sudo', 'iwd', 'openresolv', 'bluez'):
         assert f'Package: {package}\n' in status, package
     assert 'Package: wireless-regdb\n' not in status   # the kernel package carries it
     assert not any(line.startswith('Package: linux-image') for line in status.splitlines())
@@ -135,6 +135,13 @@ def audit_debian(directory, manifest):
     assert 'usr/libexec/iwd' in entries and 'usr/bin/iwctl' in entries and 'usr/sbin/resolvconf' in entries
     iwd = entries['etc/iwd/main.conf'][0].decode().splitlines()
     assert 'EnableNetworkConfiguration=true' in iwd and 'NameResolvingService=resolvconf' in iwd
+    # Bluetooth keyboards: BlueZ, started once the kernel registers a controller (bluetooth.target),
+    # with bluetoothctl for orchard's orchard-pair, which the kernel package brings.
+    assert entries[WANTS + 'bluetooth.target.wants/bluetooth.service'][2].endswith('lib/systemd/system/bluetooth.service')
+    assert 'usr/libexec/bluetooth/bluetoothd' in entries and 'usr/bin/bluetoothctl' in entries
+    # The console's touch keyboard is orchard's platform service too: no copy, no mask, no display manager.
+    assert not [name for name in entries if 'orchard-keyboard' in name], 'orchard-keyboard belongs to the kernel package'
+    assert WANTS + 'display-manager.service' not in entries
     for unit in ('orchard-platform.service', 'orchard-splash.service', 'orchard-ready.service'):
         assert entries[WANTS + 'multi-user.target.wants/' + unit][2] == '/usr/lib/systemd/system/' + unit
     # resize2fs, fsck.vfat, chpasswd and python3: what the install finish step runs in the root.
