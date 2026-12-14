@@ -56,7 +56,7 @@ def fake_base(path, arch='aarch64', status=None):
         'etc/hostname': b'builder\n',
         **{name: b'#!/bin/sh\n' for name in ('usr/sbin/resize2fs', 'usr/sbin/fsck.vfat', 'usr/sbin/chpasswd',
                                              'usr/bin/python3', 'usr/sbin/sshd', 'usr/libexec/iwd', 'usr/bin/iwctl',
-                                             'usr/sbin/resolvconf')},
+                                             'usr/sbin/resolvconf', 'usr/bin/loginctl')},
         **{'usr/bin/' + name: b'#!/bin/sh\n' for name in audit.BOOT_ENTRIES_COMMANDS if name != 'dpkg'},
     }
     links = {'lib': 'usr/lib', 'bin': 'usr/bin', 'sbin': 'usr/sbin', 'usr/sbin/init': '../lib/systemd/systemd',
@@ -158,6 +158,22 @@ class DebianRelease(unittest.TestCase):
             record.update(bytes=text.stat().st_size, sha256=debian.sha(text), members=len(members))
             (output / 'rootfs.json').write_text(json.dumps(record))
             with self.assertRaises(KeyError):
+                audit.audit(output)
+
+    def test_the_audit_refuses_a_root_without_loginctl_for_the_buttons_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output, _, _ = release(Path(directory))
+            text = (output / 'rootfs.tar.gz')
+            with tarfile.open(text) as archive:
+                members = [(m, archive.extractfile(m).read() if m.isfile() else None) for m in archive
+                           if m.name != 'usr/bin/loginctl']
+            with tarfile.open(text, 'w:gz') as archive:
+                for member, data in members:
+                    archive.addfile(member, io.BytesIO(data) if data is not None else None)
+            record = json.loads((output / 'rootfs.json').read_text())
+            record.update(bytes=text.stat().st_size, sha256=debian.sha(text), members=len(members))
+            (output / 'rootfs.json').write_text(json.dumps(record))
+            with self.assertRaises(AssertionError):
                 audit.audit(output)
 
     def test_the_manifest_installs_with_dpkg_and_the_account(self):
