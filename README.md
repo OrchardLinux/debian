@@ -44,7 +44,8 @@ Put orchard's launcher on your PATH once (see its
 ```sh
 orchard build        # the base if it changed, then a release in out/releases/dev-DATE-TIME, audited
 orchard install      # install the last build
-orchard python -m unittest discover -s tests
+ORCHARD_REF=main bash ci/dependencies   # once: orchard's producers and the test tools in .venv/
+.venv/bin/python -m unittest discover -s tests
 ```
 
 The base needs a native ARM64 Podman environment that can run a privileged container
