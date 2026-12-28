@@ -126,7 +126,10 @@ def audit_debian(directory, manifest):
     assert WANTS + 'multi-user.target.wants/ssh.service' in entries
     assert entries[WANTS + 'multi-user.target.wants/systemd-networkd.service'][2].endswith(
         'lib/systemd/system/systemd-networkd.service')
-    assert b'Name=usb0' in entries['usr/lib/systemd/network/50-orchard-usb.network'][0]
+    usb_network = entries['usr/lib/systemd/network/50-orchard-usb.network'][0]
+    assert b'Name=usb0' in usb_network
+    # Its one DHCP address is never held by a stored lease for a gadget MAC that is gone.
+    assert b'\nPersistLeases=no\n' in usb_network
     assert b'ssh-keygen -A' in entries['usr/lib/systemd/system/ssh.service.d/orchard.conf'][0]
     assert b'PasswordAuthentication no' in entries['etc/ssh/sshd_config.d/orchard.conf'][0]
     # Wi-Fi, the way to the internet and to the kernel's updates: iwd on every boot, which sets up
