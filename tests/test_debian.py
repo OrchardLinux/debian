@@ -178,6 +178,24 @@ class DebianRelease(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 audit.audit(output)
 
+    def test_the_audit_refuses_a_usb_network_that_stores_its_dhcp_lease(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output, _, _ = release(Path(directory))
+            text = (output / 'rootfs.tar.gz')
+            with tarfile.open(text) as archive:
+                members = [(m, archive.extractfile(m).read() if m.isfile() else None) for m in archive]
+            with tarfile.open(text, 'w:gz') as archive:
+                for member, data in members:
+                    if member.name == 'usr/lib/systemd/network/50-orchard-usb.network':
+                        data = data.replace(b'PersistLeases=no\n', b'')
+                        member.size = len(data)
+                    archive.addfile(member, io.BytesIO(data) if data is not None else None)
+            record = json.loads((output / 'rootfs.json').read_text())
+            record.update(bytes=text.stat().st_size, sha256=debian.sha(text), members=len(members))
+            (output / 'rootfs.json').write_text(json.dumps(record))
+            with self.assertRaises(AssertionError):
+                audit.audit(output)
+
     def test_the_manifest_installs_with_dpkg_and_the_account(self):
         with tempfile.TemporaryDirectory() as directory:
             output, _, path = release(Path(directory))
